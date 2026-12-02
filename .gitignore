@@ -1,0 +1,13 @@
+# Local configuration and credentials
+cloudflare-ddns.conf
+cloudflare-ddns.conf.*
+
+# Runtime files
+*.log
+*.pid
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

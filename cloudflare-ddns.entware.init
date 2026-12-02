@@ -1,0 +1,82 @@
+#!/bin/sh
+
+PROG=/opt/bin/cloudflare-ddns.sh
+CONFIG_FILE=/opt/etc/cloudflare-ddns.conf
+PID_FILE=/opt/var/run/cloudflare-ddns.pid
+LOG_FILE=/opt/var/log/cloudflare-ddns.log
+PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+is_running() {
+    [ -r "$PID_FILE" ] || return 1
+    service_pid=$(cat "$PID_FILE") || return 1
+    case "$service_pid" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ -r "/proc/$service_pid/cmdline" ] || return 1
+    tr '\000' ' ' < "/proc/$service_pid/cmdline" | grep -F "$PROG" >/dev/null 2>&1
+}
+
+start_service() {
+    if [ ! -x "$PROG" ] || [ ! -r "$CONFIG_FILE" ]; then
+        printf 'DDNS script or config is missing: %s / %s\n' "$PROG" "$CONFIG_FILE" >&2
+        return 1
+    fi
+    if is_running; then
+        printf 'Cloudflare DDNS is already running (PID %s).\n' "$service_pid"
+        return 0
+    fi
+
+    mkdir -p /opt/var/run /opt/var/log || return 1
+    rm -f "$PID_FILE"
+    umask 077
+    CONFIG_FILE="$CONFIG_FILE" "$PROG" </dev/null >> "$LOG_FILE" 2>&1 &
+    service_pid=$!
+    printf '%s\n' "$service_pid" > "$PID_FILE"
+    sleep 1
+    if is_running; then
+        printf 'Cloudflare DDNS started (PID %s).\n' "$service_pid"
+        return 0
+    fi
+
+    rm -f "$PID_FILE"
+    printf 'Cloudflare DDNS failed to start; inspect %s.\n' "$LOG_FILE" >&2
+    return 1
+}
+
+stop_service() {
+    if ! is_running; then
+        rm -f "$PID_FILE"
+        printf 'Cloudflare DDNS is not running.\n'
+        return 0
+    fi
+
+    kill "$service_pid" || return 1
+    attempt=0
+    while is_running; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 10 ]; then
+            kill -9 "$service_pid" || return 1
+            break
+        fi
+        sleep 1
+    done
+    rm -f "$PID_FILE"
+    printf 'Cloudflare DDNS stopped.\n'
+}
+
+case "$1" in
+    start)
+        start_service
+        ;;
+    stop)
+        stop_service
+        ;;
+    restart)
+        stop_service && start_service
+        ;;
+    *)
+        printf 'Usage: %s {start|stop|restart}\n' "$0" >&2
+        exit 1
+        ;;
+esac
